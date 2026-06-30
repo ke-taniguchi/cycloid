@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>サイクロイド曲線シミュレーター</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            touch-action: none; /* デフォルトのスクロールやズームを無効化 */
+            background-color: #f8fafc;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        #canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            pointer-events: none;
+        }
+        .ui-panel {
+            pointer-events: auto;
+        }
+        /* スライダーのカスタムスタイル */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #22c55e;
+            cursor: pointer;
+            margin-top: -6px; /* トラックの中央に合わせる */
+            box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #cbd5e1;
+            border-radius: 2px;
+        }
+        input[type=range]:focus {
+            outline: none;
+        }
+    </style>
+</head>
+<body>
+    <!-- ヘッダーUI -->
+    <div class="ui-overlay p-2 flex flex-col items-center">
+        <div class="ui-panel bg-white/60 backdrop-blur-sm shadow-sm rounded-lg p-2 max-w-md w-auto text-center border border-white/50">
+            <div class="flex flex-row items-center justify-center gap-3 mb-1">
+                <h1 class="text-sm font-bold text-slate-800">サイクロイド曲線</h1>
+                <div class="flex items-center gap-2 w-48">
+                    <span class="text-slate-600 text-[10px] font-bold w-5 text-right">-π</span>
+                    <input type="range" id="theta-slider" min="-3.14159" max="9.42478" step="0.01" value="0" class="flex-1">
+                    <span class="text-slate-600 text-[10px] font-bold w-5">3π</span>
+                </div>
+            </div>
+            <p class="text-slate-700 text-[11px] leading-tight">
+                中心 <span class="font-bold text-blue-600">C</span> か、上のバーを操作。<br>
+                <span class="text-red-500 font-bold border-b border-red-500">地面を転がった距離</span> ＝ <span class="text-red-500 font-bold border-b border-red-500 border-dashed">転がった弧の長さ</span>
+            </p>
+        </div>
+    </div>
+
+    <!-- 描画キャンバス -->
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const slider = document.getElementById('theta-slider');
+
+        let width, height;
+        let pixelRatio = window.devicePixelRatio || 1;
+
+        // 数学モデルのパラメータ
+        const r = 80; // 円の半径 (iPadで見やすいサイズ)
+        let theta = 0; // 回転角 (ラジアン)
+        let originX, originY; // 画面上の原点 (x=0, y=0) の位置
+
+        // インタラクション用の状態
+        let isDragging = false;
+        let dragOffsetX = 0;
+
+        // リサイズ処理 (iPadの画面回転にも対応)
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width * pixelRatio;
+            canvas.height = height * pixelRatio;
+            ctx.scale(pixelRatio, pixelRatio);
+            
+            // 原点を画面左側、下から1/3の位置に設定 (右に長く転がせるように)
+            originX = width * 0.15;
+            originY = height * 0.65;
+            
+            draw();
+        }
+
+        window.addEventListener('resize', resize);
+        resize(); // 初期化
+
+        // 物理座標(数学的座標)からキャンバス座標への変換
+        // 数学座標は原点O、右がx軸正、上がy軸正
+        function toScreen(x, y) {
+            return {
+                x: originX + x,
+                y: originY - y // キャンバスは下がy軸正なので反転
+            };
+        }
+
+        // 背景グリッドの描画
+        function drawGrid() {
+            ctx.strokeStyle = '#f1f5f9'; // slate-100
+            ctx.lineWidth = 1;
+            const gridSize = r / 2; // 半径を基準にグリッドサイズを設定
+            
+            // 垂直線
+            for (let x = (originX % gridSize) - gridSize; x < width; x += gridSize) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+            }
+            // 水平線
+            for (let y = (originY % gridSize) - gridSize; y < height; y += gridSize) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+            }
+        }
+
+        // メイン描画処理
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+            
+            drawGrid();
+
+            // ----------------------------------------------------
+            // 1. 座標軸と目盛りの描画
+            // ----------------------------------------------------
+            
+            // x軸（地面）
+            ctx.beginPath();
+            ctx.moveTo(0, originY);
+            ctx.lineTo(width, originY);
+            ctx.strokeStyle = '#94a3b8'; // slate-400
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            // y軸
+            ctx.beginPath();
+            ctx.moveTo(originX, 0);
+            ctx.lineTo(originX, height);
+            ctx.strokeStyle = '#cbd5e1'; // slate-300
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // 原点 O のラベル
+            ctx.fillStyle = '#64748b';
+            ctx.font = 'bold 16px sans-serif';
+            ctx.fillText('O', originX - 20, originY + 22);
+
+            // 2πr ごとの目盛り (1回転、2回転...)
+            ctx.fillStyle = '#64748b';
+            ctx.font = '14px sans-serif';
+            ctx.textAlign = 'center';
+            for (let i = -1; i <= 3; i++) {
+                if (i === 0) continue;
+                let tickX = originX + r * (2 * Math.PI * i);
+                if (tickX > -50 && tickX < width + 50) {
+                    ctx.beginPath();
+                    ctx.moveTo(tickX, originY - 6);
+                    ctx.lineTo(tickX, originY + 6);
+                    ctx.strokeStyle = '#64748b';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    ctx.fillText(`${2 * i}πr`, tickX, originY + 24);
+                }
+            }
+            ctx.textAlign = 'left';
+
+            // ----------------------------------------------------
+            // 2. サイクロイド曲線の描画
+            // ----------------------------------------------------
+            
+            // 全体の軌跡を薄く描画
+            ctx.beginPath();
+            for (let t = -Math.PI * 2; t <= Math.PI * 6; t += 0.05) {
+                let px = r * (t - Math.sin(t));
+                let py = r * (1 - Math.cos(t));
+                let screenP = toScreen(px, py);
+                if (t === -Math.PI * 2) ctx.moveTo(screenP.x, screenP.y);
+                else ctx.lineTo(screenP.x, screenP.y);
+            }
+            ctx.strokeStyle = '#dcfce7'; // 薄い緑 (green-100)
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            // 原点から現在位置までの強調された軌跡
+            ctx.beginPath();
+            let step = theta > 0 ? 0.05 : -0.05;
+            // thetaが0に近い場合の対策
+            if (Math.abs(theta) > 0.01) {
+                for (let t = 0; Math.abs(t) <= Math.abs(theta); t += step) {
+                    let px = r * (t - Math.sin(t));
+                    let py = r * (1 - Math.cos(t));
+                    let screenP = toScreen(px, py);
+                    if (t === 0) ctx.moveTo(screenP.x, screenP.y);
+                    else ctx.lineTo(screenP.x, screenP.y);
+                }
+            }
+            
+            // 現在の点Pの正確な位置を最後に結ぶ
+            let currentPx = r * (theta - Math.sin(theta));
+            let currentPy = r * (1 - Math.cos(theta));
+            let currentScreenP = toScreen(currentPx, currentPy);
+            if (Math.abs(theta) <= 0.01) {
+                ctx.moveTo(originX, originY);
+            }
+            ctx.lineTo(currentScreenP.x, currentScreenP.y);
+            
+            ctx.strokeStyle = '#22c55e'; // green-500
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            ctx.stroke();
+
+            // ----------------------------------------------------
+            // 3. 円と中心、半径の描画
+            // ----------------------------------------------------
+            
+            let cx = r * theta;
+            let cy = r;
+            let screenC = toScreen(cx, cy);
+            let screenGroundContact = toScreen(cx, 0); // 地面との接点
+
+            // 転がる円
+            ctx.beginPath();
+            ctx.arc(screenC.x, screenC.y, r, 0, Math.PI * 2);
+            ctx.strokeStyle = '#3b82f6'; // blue-500
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.08)'; // 半透明の青
+            ctx.lineWidth = 2;
+            ctx.fill();
+            ctx.stroke();
+
+            // 中心から接点への点線（半径）
+            ctx.beginPath();
+            ctx.moveTo(screenC.x, screenC.y);
+            ctx.lineTo(screenGroundContact.x, screenGroundContact.y);
+            ctx.strokeStyle = '#94a3b8';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // 中心から点Pへの点線（半径）
+            ctx.beginPath();
+            ctx.moveTo(screenC.x, screenC.y);
+            ctx.lineTo(currentScreenP.x, currentScreenP.y);
+            ctx.strokeStyle = '#64748b';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // ----------------------------------------------------
+            // 4. 【直感的理解のコア】転がった距離＝弧の長さの強調
+            // ----------------------------------------------------
+            
+            // A. 地面を転がった距離 (x軸上の赤い直線)
+            ctx.beginPath();
+            ctx.moveTo(originX, originY);
+            ctx.lineTo(screenGroundContact.x, screenGroundContact.y);
+            ctx.strokeStyle = '#ef4444'; // red-500
+            ctx.lineWidth = 6;
+            ctx.stroke();
+
+            // B. 円周上で転がった距離 (円周上の赤い弧)
+            ctx.beginPath();
+            // キャンバスの角度は右が0、下がPI/2、左がPI、上が3PI/2。
+            // 接点の角度は常に真下なので PI/2。
+            // 右に転がる(theta>0)と、点Pは時計回りに上がるので、角度は PI/2 + theta になる。
+            if (Math.abs(theta) > 0.005) {
+                if (theta > 0) {
+                    // PI/2 から PI/2 + theta まで時計回り(false)で描画
+                    ctx.arc(screenC.x, screenC.y, r, Math.PI / 2, Math.PI / 2 + theta, false);
+                } else {
+                    // 左に転がる場合は、PI/2 + theta から PI/2 まで時計回りで描画
+                    ctx.arc(screenC.x, screenC.y, r, Math.PI / 2 + theta, Math.PI / 2, false);
+                }
+                ctx.strokeStyle = '#ef4444'; // red-500
+                ctx.lineWidth = 6;
+                ctx.stroke();
+            }
+
+            // ----------------------------------------------------
+            // 5. 点 C (中心) と 点 P (描画点) の描画
+            // ----------------------------------------------------
+            
+            // 中心点 C
+            ctx.beginPath();
+            ctx.arc(screenC.x, screenC.y, 8, 0, Math.PI * 2);
+            ctx.fillStyle = '#3b82f6'; // blue-500
+            ctx.fill();
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            ctx.fillStyle = '#1e3a8a'; // blue-900
+            ctx.font = 'bold 20px sans-serif';
+            ctx.fillText('C', screenC.x - 7, screenC.y - 14);
+
+            // 描画点 P (サイクロイドを描く点)
+            ctx.beginPath();
+            ctx.arc(currentScreenP.x, currentScreenP.y, 10, 0, Math.PI * 2);
+            ctx.fillStyle = '#22c55e'; // green-500
+            ctx.fill();
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            
+            ctx.fillStyle = '#14532d'; // green-900
+            ctx.font = 'bold 22px sans-serif';
+            // ラベルPの位置が円と被らないように調整
+            let pLabelX = currentScreenP.x + 12;
+            let pLabelY = currentScreenP.y - 12;
+            ctx.fillText('P', pLabelX, pLabelY);
+        }
+
+        // ----------------------------------------------------
+        // タッチ / マウスイベント処理 (中心をドラッグして動かす)
+        // ----------------------------------------------------
+        
+        function getPointerPos(e) {
+            if (e.touches && e.touches.length > 0) {
+                return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }
+            return { x: e.clientX, y: e.clientY };
+        }
+
+        function handleStart(e) {
+            // スライダー操作時はキャンバスのドラッグを無効化
+            if (e.target === slider) return;
+            
+            const pos = getPointerPos(e);
+            let cx = r * theta;
+            let cy = r;
+            let screenC = toScreen(cx, cy);
+            
+            // 中心C付近、または円の内部がタップされたか判定 (当たり判定を大きめに設定)
+            let dx = pos.x - screenC.x;
+            let dy = pos.y - screenC.y;
+            if (dx * dx + dy * dy < (r * 1.5) * (r * 1.5)) {
+                isDragging = true;
+                dragOffsetX = pos.x - screenC.x;
+                e.preventDefault(); // 画面のスクロールを防止
+            }
+        }
+
+        function handleMove(e) {
+            if (!isDragging) return;
+            const pos = getPointerPos(e);
+            
+            // 指のx座標から新しい中心のx座標を計算
+            let targetScreenCx = pos.x - dragOffsetX;
+            let targetCx = targetScreenCx - originX;
+            
+            // x = r * theta より theta を逆算
+            theta = targetCx / r;
+            
+            // スライダーの範囲内に制限
+            const minTheta = parseFloat(slider.min);
+            const maxTheta = parseFloat(slider.max);
+            if (theta < minTheta) theta = minTheta;
+            if (theta > maxTheta) theta = maxTheta;
+            
+            // スライダーUIの値も同期させる
+            slider.value = theta;
+            
+            draw();
+            e.preventDefault();
+        }
+
+        function handleEnd(e) {
+            isDragging = false;
+        }
+
+        // スライダー操作のイベント
+        slider.addEventListener('input', (e) => {
+            theta = parseFloat(e.target.value);
+            draw();
+        });
+
+        // マウスイベントリスナー
+        canvas.addEventListener('mousedown', handleStart);
+        window.addEventListener('mousemove', handleMove, { passive: false });
+        window.addEventListener('mouseup', handleEnd);
+
+        // タッチイベントリスナー (iPad向け)
+        canvas.addEventListener('touchstart', handleStart, { passive: false });
+        window.addEventListener('touchmove', handleMove, { passive: false });
+        window.addEventListener('touchend', handleEnd);
+        window.addEventListener('touchcancel', handleEnd);
+
+    </script>
+</body>
+</html>
